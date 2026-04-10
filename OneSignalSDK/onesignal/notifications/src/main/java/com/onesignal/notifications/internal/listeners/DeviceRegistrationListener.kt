@@ -4,9 +4,11 @@ import com.onesignal.common.modeling.ISingletonModelStoreChangeHandler
 import com.onesignal.common.modeling.ModelChangeTags
 import com.onesignal.common.modeling.ModelChangedArgs
 import com.onesignal.common.threading.suspendifyOnThread
+import com.onesignal.core.internal.application.IApplicationService
 import com.onesignal.core.internal.config.ConfigModel
 import com.onesignal.core.internal.config.ConfigModelStore
 import com.onesignal.core.internal.startup.IStartableService
+import com.onesignal.debug.internal.logging.Logging
 import com.onesignal.notifications.INotificationsManager
 import com.onesignal.notifications.IPermissionObserver
 import com.onesignal.notifications.internal.channels.INotificationChannelManager
@@ -24,6 +26,7 @@ import com.onesignal.user.subscriptions.ISubscription
  * A push token is retrieved when push notification permission on the device have been granted.
  */
 internal class DeviceRegistrationListener(
+    private val _applicationService: IApplicationService,
     private val _configModelStore: ConfigModelStore,
     private val _channelManager: INotificationChannelManager,
     private val _pushTokenManager: IPushTokenManager,
@@ -49,7 +52,11 @@ internal class DeviceRegistrationListener(
             return
         }
 
-        _channelManager.processChannelList(model.notificationChannels)
+        if (isChannelSyncDisabled()) {
+            Logging.warn("DeviceRegistrationListener: channel sync disabled via manifest meta-data, skipping processChannelList")
+        } else {
+            _channelManager.processChannelList(model.notificationChannels)
+        }
 
         retrievePushTokenAndUpdateSubscription()
     }
@@ -80,6 +87,19 @@ internal class DeviceRegistrationListener(
     override fun onSubscriptionRemoved(subscription: ISubscription) { }
 
     override fun onSubscriptionAdded(subscription: ISubscription) { }
+
+    private fun isChannelSyncDisabled(): Boolean {
+        return try {
+            val context = _applicationService.appContext
+            val appInfo = context.packageManager.getApplicationInfo(
+                context.packageName,
+                android.content.pm.PackageManager.GET_META_DATA,
+            )
+            appInfo.metaData?.getBoolean("com.onesignal.disableChannelSync", false) == true
+        } catch (e: Exception) {
+            false
+        }
+    }
 
     override fun onSubscriptionChanged(
         subscription: ISubscription,
